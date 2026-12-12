@@ -72,18 +72,62 @@ final class KeyboardBlockerTests: XCTestCase {
         }
     }
 
-    func testPointerAndTapLifecycleEventsPassThrough() {
-        let allowedEvents: [CGEventType] = [
+    func testPointerScrollAndGestureEventsAreBlocked() {
+        let blocked: [CGEventType] = [
             .leftMouseDown,
             .leftMouseUp,
+            .rightMouseDown,
+            .rightMouseUp,
             .mouseMoved,
+            .leftMouseDragged,
+            .rightMouseDragged,
+            .otherMouseDown,
+            .otherMouseUp,
+            .otherMouseDragged,
             .scrollWheel,
-            .tapDisabledByTimeout,
-            .tapDisabledByUserInput
         ]
 
-        for eventType in allowedEvents {
+        for eventType in blocked {
+            XCTAssertTrue(KeyboardBlocker.shouldBlock(eventType), "event \(eventType.rawValue)")
+        }
+    }
+
+    func testGestureAndMediaTypesAreBlockedAndMasked() {
+        // NX_SYSDEFINED, rotate, begin/end gesture, gesture, magnify, swipe, smart magnify.
+        let rawValues: [UInt32] = [14, 18, 19, 20, 29, 30, 31, 32]
+        for raw in rawValues {
+            let type = CGEventType(rawValue: raw)!
+            let bit = CGEventMask(1) << CGEventMask(raw)
+            XCTAssertNotEqual(bit, 0)
+            XCTAssertTrue(KeyboardBlocker.shouldBlock(type), "event \(raw)")
+            XCTAssertEqual(KeyboardBlocker.trackedEventMask & bit, bit, "mask missing \(raw)")
+        }
+    }
+
+    func testTapLifecycleEventsAreNotBlocked() {
+        let allowed: [CGEventType] = [
+            .null,
+            .tapDisabledByTimeout,
+            .tapDisabledByUserInput,
+        ]
+
+        for eventType in allowed {
             XCTAssertFalse(KeyboardBlocker.shouldBlock(eventType))
         }
+    }
+
+    func testUnlockWatchesFlagsAndTheLeftButtonOnly() {
+        XCTAssertEqual(UnlockObservation.observation(for: .flagsChanged), .flags)
+        XCTAssertEqual(UnlockObservation.observation(for: .leftMouseDown), .leftButton(down: true))
+        XCTAssertEqual(UnlockObservation.observation(for: .leftMouseUp), .leftButton(down: false))
+        XCTAssertEqual(UnlockObservation.observation(for: .rightMouseDown), .none)
+        XCTAssertEqual(UnlockObservation.observation(for: .rightMouseUp), .none)
+        XCTAssertEqual(UnlockObservation.observation(for: .mouseMoved), .none)
+        XCTAssertEqual(UnlockObservation.observation(for: .scrollWheel), .none)
+        XCTAssertEqual(UnlockObservation.observation(for: .keyDown), .none)
+        XCTAssertEqual(
+            UnlockObservation.observation(for: CGEventType(rawValue: 30)!),
+            .none
+        )
     }
 }
