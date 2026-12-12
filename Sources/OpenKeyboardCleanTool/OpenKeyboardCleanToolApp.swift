@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 private let windowCornerRadius: CGFloat = 28
-private let windowSize = NSSize(width: 460, height: 440)
+private let windowSize = NSSize(width: 500, height: 720)
+private let unlockInstruction = "左右のCommandを押しながら、トラックパッドを10秒押し続けると解除"
 
 // The app runs on a plain AppKit lifecycle. A SwiftUI `App` needs at least one
 // scene, and the empty `Settings` scene used for that opened a blank 900×450
@@ -110,18 +111,24 @@ private final class BorderlessWindow: NSWindow {
 
 private struct CleaningView: View {
     @EnvironmentObject private var session: CleaningSession
-    @AppStorage("lockOnLaunch") private var lockOnLaunch = false
-    @AppStorage("quitAfterCleaning") private var quitAfterCleaning = true
+    @AppStorage(CleaningPreferences.Key.lockOnLaunch) private var lockOnLaunch = false
+    @AppStorage(CleaningPreferences.Key.quitAfterCleaning) private var quitAfterCleaning = CleaningPreferences.defaultQuitAfterCleaning
+    @AppStorage(CleaningPreferences.Key.autoUnlockEnabled) private var autoUnlockEnabled = false
+    @AppStorage(CleaningPreferences.Key.autoUnlockMinutes) private var autoUnlockMinutes = CleaningPreferences.defaultAutoUnlockMinutes
     @State private var didHandleLaunch = false
 
     var body: some View {
         adaptiveSurface
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
-                closeButton
-                    .padding(18)
+                // A click on this button quits, which would clear the lock.
+                if session.state != .locked {
+                    closeButton
+                        .padding(18)
+                }
             }
             .onAppear {
+                autoUnlockMinutes = CleaningPreferences.clampMinutes(autoUnlockMinutes)
                 guard !didHandleLaunch else { return }
                 didHandleLaunch = true
                 session.launch(autoLock: lockOnLaunch)
@@ -165,7 +172,7 @@ private struct CleaningView: View {
                 .font(.system(size: 14.5))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: 330)
+                .frame(maxWidth: 420)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
 
@@ -174,9 +181,11 @@ private struct CleaningView: View {
 
             Spacer(minLength: 24)
 
-            preferences
-                .padding(.horizontal, 28)
-                .padding(.bottom, 24)
+            if session.state != .locked {
+                preferences
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 24)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
@@ -219,9 +228,7 @@ private struct CleaningView: View {
                 secondaryButton("Check Again") { session.checkPermissionAgain() }
             }
         case .locked:
-            primaryButton("Finish Cleaning") {
-                session.finishCleaning(quitAfter: quitAfterCleaning)
-            }
+            lockProgress
         case .failed:
             VStack(spacing: 10) {
                 primaryButton("Try Again") { session.checkPermissionAgain() }
@@ -238,16 +245,79 @@ private struct CleaningView: View {
                 isOn: $lockOnLaunch
             )
 
-            Divider()
-                .padding(.leading, 16)
+            preferenceDivider
 
             preferenceRow(
                 title: "Quit after cleaning",
-                detail: "Close the app when cleaning is finished.",
+                detail: "Close the app when the lock ends.",
                 isOn: $quitAfterCleaning
             )
+
+            preferenceDivider
+
+            preferenceRow(
+                title: "Auto-unlock timer",
+                detail: "Safety unlock if the hold cannot be completed. Off unless you turn it on.",
+                isOn: $autoUnlockEnabled
+            )
+
+            if autoUnlockEnabled {
+                preferenceDivider
+                autoUnlockDurationRow
+            }
         }
         .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var preferenceDivider: some View {
+        Divider()
+            .padding(.leading, 16)
+    }
+
+    private var autoUnlockDurationRow: some View {
+        Stepper(
+            value: $autoUnlockMinutes,
+            in: CleaningPreferences.minimumAutoUnlockMinutes...CleaningPreferences.maximumAutoUnlockMinutes
+        ) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Unlock after \(autoUnlockMinutes) min")
+                    .font(.subheadline.weight(.medium))
+                Text("The lock ends when this time runs out.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+    }
+
+    @ViewBuilder
+    private var lockProgress: some View {
+        VStack(spacing: 8) {
+            if let progress = session.unlockHoldProgress {
+                ProgressView(value: progress, total: 1)
+                    .tint(stateColor)
+                    .frame(width: 280)
+                Text(holdCaption(progress))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            if let remaining = session.autoUnlockSecondsRemaining {
+                Text("Auto-unlock in \(autoUnlockClock(remaining))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func holdCaption(_ progress: Double) -> String {
+        let seconds = min(10, Int((progress * 10).rounded(.down)))
+        return "\(seconds) / 10"
+    }
+
+    private func autoUnlockClock(_ seconds: Int) -> String {
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
     private func preferenceRow(
@@ -318,21 +388,21 @@ private struct CleaningView: View {
         case .idle: "Clean Your Keyboard"
         case .checkingPermission: "Getting Ready"
         case .awaitingPermission: "Permission Needed"
-        case .locked: "Keyboard Locked"
-        case .failed: "Couldn’t Lock Keyboard"
+        case .locked: "Input Locked"
+        case .failed: "Couldn’t Lock Input"
         }
     }
 
     private var message: String {
         switch session.state {
         case .idle:
-            "Temporarily block every key while your mouse and trackpad stay active."
+            "Locks the keyboard, mouse, and trackpad. Unlock by holding both Command keys and the trackpad for 10 seconds. Turn on the auto-unlock timer first if you might not be able to do that."
         case .checkingPermission:
-            "Starting keyboard protection…"
+            "Starting input protection…"
         case .awaitingPermission:
-            "Allow Accessibility access, then return here and check again."
+            "Allow Accessibility access so keyboard and pointer input can be blocked, then return here and check again."
         case .locked:
-            "Clean freely. Click Finish Cleaning when you’re done."
+            unlockInstruction
         case .failed(let reason):
             reason
         }
@@ -342,7 +412,7 @@ private struct CleaningView: View {
         switch session.state {
         case .idle, .checkingPermission: "keyboard"
         case .awaitingPermission: "lock.open"
-        case .locked: "keyboard.badge.ellipsis"
+        case .locked: "lock.fill"
         case .failed: "exclamationmark.triangle"
         }
     }

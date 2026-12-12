@@ -27,7 +27,9 @@
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSAccessibilityUsageDescription</key>
-    <string>OpenKeyboardCleanTool needs Accessibility access to temporarily block keyboard input while you clean.</string>
+    <string>OpenKeyboardCleanTool needs Accessibility access to temporarily block keyboard and pointer input while you clean.</string>
+    <key>NSInputMonitoringUsageDescription</key>
+    <string>OpenKeyboardCleanTool needs Input Monitoring to temporarily block keyboard and pointer input while you clean.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>
