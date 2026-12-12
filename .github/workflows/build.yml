@@ -1,0 +1,48 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and build
+    # GitHub-hosted macos-latest images are Apple silicon.
+    runs-on: macos-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          uname -m
+
+      - name: Test
+        run: make test
+
+      # Local `make app` still uses an Apple Development identity when one
+      # exists. CI has no certificate, so this passes the script's existing
+      # ad-hoc path (`codesign --sign -`) and does not read any secrets.
+      - name: Build app
+        run: SIGN_IDENTITY=- make app
+
+      - name: Confirm ad-hoc signature
+        run: codesign -dv --verbose=2 build/OpenKeyboardCleanTool.app 2>&1 | grep -F 'Signature=adhoc'
+
+      - name: Zip app
+        run: ditto -c -k --keepParent build/OpenKeyboardCleanTool.app build/OpenKeyboardCleanTool.zip
+
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenKeyboardCleanTool
+          path: build/OpenKeyboardCleanTool.zip
+          if-no-files-found: error
